@@ -1,7 +1,7 @@
 # Presupuestos automáticos por mail
 
 ```
-Mail del cliente → Gemini lo interpreta → /api/cotizar calcula → borrador de respuesta en Gmail
+Mail del cliente → Gemini lo interpreta → /api/cotizar calcula → borrador de respuesta en info@ (IMAP)
 ```
 
 La IA solo lee el mail y arma el pedido. **El precio sale siempre de la calculadora**, y la respuesta queda como **borrador**: nada se envía sin que lo revises.
@@ -42,22 +42,30 @@ La pinza (5 mm) y el recargo por modelo extra ($10.000) son los valores por defe
 
 **Privacidad:** en la capa gratuita, Google puede usar el contenido de las consultas para mejorar sus productos. Si no querés que los mails de clientes se usen así, activá la facturación en AI Studio (el costo por mail es de centavos).
 
-## 3. Script de Gmail (Google Apps Script)
+## 3. Lectura de info@ (GitHub Actions + IMAP)
 
-1. Entrá a [script.google.com](https://script.google.com) con la **cuenta de Gmail que recibe los pedidos** → **Nuevo proyecto**.
-2. Borrá el contenido y pegá `gmail-presupuestos.gs`.
-3. **Configuración del proyecto** (engranaje) → **Propiedades del script** → agregá:
+La casilla `info@imprentaecologica.com` está en el servidor de toWebs, no en Gmail. El script `imap/presupuestos.mjs` entra por IMAP cada 10 minutos (workflow **Presupuestos por mail**, `.github/workflows/presupuestos-imap.yml`) y guarda los borradores en la carpeta **Borradores** de esa misma casilla. Los revisás y los enviás desde tu correo de siempre (webmail de toWebs, Outlook, celular). **Nunca envía nada solo.**
 
-   | Propiedad | Valor |
-   |---|---|
-   | `GEMINI_API_KEY` | La clave de AI Studio |
-   | `COTIZADOR_URL` | `https://TU-PROYECTO.vercel.app` |
-   | `COTIZADOR_API_KEY` | La misma clave que pusiste en Vercel |
-   | `BUSQUEDA` (opcional) | Qué mails mirar. Por defecto: `in:inbox newer_than:2d -from:me -label:cotizador-procesado`. Si tenés un filtro de Gmail que etiqueta los pedidos, usá algo como `label:pedidos -label:cotizador-procesado`. |
-   | `GEMINI_MODEL` (opcional) | Otro modelo de Gemini, si querés cambiarlo. |
+En GitHub → este repo → **Settings → Secrets and variables → Actions**:
 
-4. Elegí la función `procesarMails` y tocá **Ejecutar**. Google te pide permisos para Gmail y conexiones externas: aceptalos. Mirá el **Registro de ejecución** y los borradores en Gmail.
-5. Cuando funcione, ejecutá una vez `instalarDisparador`: desde ahí corre solo cada 10 minutos.
+| Tipo | Nombre | Valor |
+|---|---|---|
+| Variable | `IMAP_HOST` | `mail.imprentaecologica.com` (el `.com.ar` da error de certificado) |
+| Variable | `IMAP_USER` | `info@imprentaecologica.com` |
+| Variable | `COTIZADOR_URL` | `https://calculadora-imprenta-seven.vercel.app` |
+| Secret | `IMAP_PASSWORD` | La contraseña de la casilla info@ (la del cPanel / webmail) |
+| Secret | `GEMINI_API_KEY` | La clave de AI Studio |
+| Secret | `COTIZADOR_API_KEY` | La misma clave que pusiste en Vercel |
+
+Mientras falte `IMAP_HOST`, el workflow no hace nada.
+
+Para probar: **Actions → Presupuestos por mail → Run workflow** con "Solo probar" tildado. Lee y clasifica los mails de los últimos 2 días sin guardar borradores ni marcar nada; el registro muestra cuántos de cada tipo encontró. Destildado, hace la vuelta real.
+
+Variables opcionales (en el workflow o como variables de Actions): `GEMINI_MODEL`, `DIAS` (cuántos días hacia atrás mira, 2 por defecto).
+
+**El repo es público y los registros de Actions también.** Por eso el script no registra nada del cliente: ni remitente, ni asunto, ni contenido. Solo conteos y códigos de error. No agregues `console.log` con datos de los mails.
+
+**Límites de GitHub Actions:** los procesos programados pueden demorarse 5 a 15 minutos. En repos públicos, GitHub los desactiva si el repo pasa 60 días sin commits: te avisa por mail y se reactivan desde la pestaña Actions con un clic.
 
 ## Formulario del sitio web
 
@@ -73,22 +81,22 @@ Para que el formulario liste los papeles desde la calculadora se usa `GET /api/p
 
 El script decide así:
 
-1. **Pedido completo** (producto, medida y cantidad de cada diseño): presupuesto exacto → `cotizador/borrador`.
-2. **Se sabe el producto pero falta algo** ("quiero etiquetas para mis frascos, ¿cuánto salen?"): precios de referencia con medidas y cantidades habituales, más las preguntas que hacen falta, con sugerencias concretas → `cotizador/orientativo`. Así el cliente ya tiene una idea de precio y le es más fácil decidir.
-3. **No se sabe ni el producto** ("necesito algo para mi marca"): un mail solo con preguntas → `cotizador/faltan-datos`.
-4. **Pide algo que la calculadora no cotiza** (packaging, folletos): sin borrador → `cotizador/revisar`.
+1. **Pedido completo** (producto, medida y cantidad de cada diseño): presupuesto exacto → borrador.
+2. **Se sabe el producto pero falta algo** ("quiero etiquetas para mis frascos, ¿cuánto salen?"): precios de referencia con medidas y cantidades habituales, más las preguntas que hacen falta, con sugerencias concretas → borrador. Así el cliente ya tiene una idea de precio y le es más fácil decidir.
+3. **No se sabe ni el producto** ("necesito algo para mi marca"): un mail solo con preguntas → borrador.
+4. **Pide algo que la calculadora no cotiza** (packaging, folletos): sin borrador → carpeta Cotizador-Revisar.
 
 Gemini nunca inventa medidas ni cantidades: si el cliente no las dice o da un rango ("500 o 1000"), quedan vacías y se cotizan como referencia.
 
-## Cómo queda en Gmail
+## Cómo queda en la casilla
 
-| Etiqueta | Significa |
+| Dónde | Significa |
 |---|---|
-| `cotizador/borrador` | Hay un borrador con el presupuesto. Revisalo y envialo. |
-| `cotizador/orientativo` | Hay un borrador con precios de referencia y preguntas. |
-| `cotizador/faltan-datos` | Hay un borrador solo con preguntas (no se sabe qué producto quiere). |
-| `cotizador/revisar` | No se pudo cotizar solo (algo no entra en el pliego, producto que no está en la calculadora, error). El motivo está en **Ejecuciones** del script. |
-| `cotizador/procesado` | Ya se miró. Los mails que no son pedidos quedan solo con esta. |
+| Carpeta **Borradores** | Un borrador por pedido: presupuesto exacto, precios de referencia con preguntas, o solo preguntas. Revisalo y envialo. |
+| Carpeta **Cotizador-Revisar** | Copia de los mails que no se pudieron cotizar solos (no entra en el pliego, producto que no está en la calculadora, o falló 3 veces seguidas). El original sigue en la Bandeja de entrada. |
+| Bandeja de entrada | No cambia: el script no mueve mails ni los marca como leídos. Los que ya miró llevan la marca IMAP invisible `$CotizadorProcesado`. |
+
+Para que el script vuelva a mirar un mail, quitale esa marca (desde un cliente que muestre palabras clave, como Thunderbird) o reenviátelo.
 
 ## Límites conocidos
 

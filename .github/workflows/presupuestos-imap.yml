@@ -1,0 +1,46 @@
+# Lee los pedidos de presupuesto de info@ por IMAP y deja borradores de respuesta (integraciones/imap).
+# Configuración: integraciones/README.md. Mientras falte IMAP_HOST, no hace nada.
+name: Presupuestos por mail
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      solo_probar:
+        description: "Solo probar: lee y clasifica, pero no guarda borradores ni marca mails"
+        type: boolean
+        default: true
+
+concurrency:
+  group: presupuestos-imap
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  procesar:
+    if: ${{ vars.IMAP_HOST != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: integraciones/imap
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: integraciones/imap/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: node presupuestos.mjs
+        env:
+          IMAP_HOST: ${{ vars.IMAP_HOST }}
+          IMAP_USER: ${{ vars.IMAP_USER }}
+          COTIZADOR_URL: ${{ vars.COTIZADOR_URL }}
+          IMAP_PASSWORD: ${{ secrets.IMAP_PASSWORD }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          COTIZADOR_API_KEY: ${{ secrets.COTIZADOR_API_KEY }}
+          SOLO_PROBAR: ${{ github.event_name == 'workflow_dispatch' && inputs.solo_probar && '1' || '' }}
