@@ -1,11 +1,8 @@
 import { useState, useEffect, useCallback } from "react";
+import { DOLAR_API_URL as API_URL, DOLAR_BASE, FECHA_BASE } from "../data/dolar";
 
-const API_URL = "https://dolarapi.com/v1/ambito/dolares";
 const CACHE_KEY = "dolar_coefficient";
 const CACHE_TTL = 5 * 60 * 1000;
-
-const DOLAR_BASE = 1505;
-const FECHA_BASE = "18/07/2026";
 
 function loadFromStorage() {
   try {

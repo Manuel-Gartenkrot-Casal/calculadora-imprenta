@@ -1,7 +1,6 @@
 import { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { PRODUCTS, K_MOD_DEFAULT, MAX_MODELS, MODEL_COLORS, DEFAULT_SHEET } from "../data/products";
-import { impose } from "../utils/layout";
-import { computePrice } from "../utils/pricing";
+import { quoteRuns, summarizeRuns } from "../utils/quote";
 
 const STORAGE_KEY = "cotizador_job_v3";
 const LEGACY_KEY = "cotizador_job_v2";
@@ -82,17 +81,6 @@ function loadJob() {
   } catch {
     return defaultJob();
   }
-}
-
-// Put designs on a sheet in order; when one no longer fits next to the others, start another part.
-function splitBySheet(models, sheet) {
-  const parts = [[]];
-  for (const m of models) {
-    const current = parts[parts.length - 1];
-    if (current.length && impose([...current, m], sheet).error === "no-room") parts.push([m]);
-    else current.push(m);
-  }
-  return parts;
 }
 
 const nextIdOf = (models) => Math.max(0, ...models.map((m) => m.id)) + 1;
@@ -254,50 +242,13 @@ export function usePriceCalculator(coeficiente = 1) {
 
   const kModValue = parseFloat(job.kMod) || 0;
 
-  // Every job is quoted on its own sheets, even when two jobs use the same paper: each one has its
-  // own sheet count, price tier, machine setup and per-design surcharge. n is the job's number on screen.
-  // A job whose designs don't all fit together on one sheet is split: the designs that don't fit go to
-  // another part, quoted as a separate job with its own machine setup.
-  const runs = useMemo(() => {
-    const out = [];
-    groups.forEach((g, gi) => {
-      const models = active.filter((m) => m.groupId === g.id);
-      if (!models.length) return;
-      const { product, paper, doubleSided } = models[0];
-      const sheet = { ...product.sheet, margin };
-      const parts = splitBySheet(models, sheet);
-      parts.forEach((partModels, pi) =>
-        out.push({ key: `job-${g.id}-${pi}`, n: gi + 1, part: pi + 1, parts: parts.length, groupId: g.id, product, paper, doubleSided, sheet, models: partModels })
-      );
-    });
-    return out.map((run) => {
-      const { sheet } = run;
-      const layout = impose(run.models, sheet);
-      const price = computePrice({
-        layout,
-        models: run.models,
-        paper: run.paper,
-        setupFee: run.product.setupFee,
-        coeficiente,
-        doubleSided: run.doubleSided,
-        kMod: kModValue,
-        includedModels: run.product.includedModels,
-      });
-      return { ...run, layout, price };
-    });
-  }, [active, groups, margin, coeficiente, kModValue]);
+  // Each job is priced on its own sheets (see quoteRuns).
+  const runs = useMemo(
+    () => quoteRuns(groups.map((g) => ({ id: g.id, models: active.filter((m) => m.groupId === g.id) })), { margin, coeficiente, kMod: kModValue }),
+    [active, groups, margin, coeficiente, kModValue]
+  );
 
-  const priceResult = useMemo(() => {
-    if (!runs.length || runs.some((r) => !r.price)) return null;
-    const total = runs.reduce((s, r) => s + r.price.total, 0);
-    const unitsRequested = runs.reduce((s, r) => s + r.price.unitsRequested, 0);
-    return {
-      total,
-      unitsRequested,
-      sheetsNeeded: runs.reduce((s, r) => s + r.price.sheetsNeeded, 0),
-      pricePerUnit: total / unitsRequested,
-    };
-  }, [runs]);
+  const priceResult = useMemo(() => summarizeRuns(runs), [runs]);
 
   const failedRun = runs.find((r) => !r.price) || null;
 

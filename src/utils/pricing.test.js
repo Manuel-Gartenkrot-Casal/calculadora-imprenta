@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { computePrice, curveMultiplier } from "./pricing";
-import { impose } from "./layout";
-import { PRODUCTS } from "../data/products";
+import { computePrice, curveMultiplier } from "./pricing.js";
+import { impose } from "./layout.js";
+import { PRODUCTS } from "../data/products.js";
 
 const sheet = { w: 30, h: 40, margin: 0.5, gap: 0.7 };
 const blanco = PRODUCTS.stickers.papers[0];

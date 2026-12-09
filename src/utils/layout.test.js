@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { impose } from "./layout";
+import { impose } from "./layout.js";
 
 const sheet = { w: 30, h: 40, margin: 0.5, gap: 0.7 };
 

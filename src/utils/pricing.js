@@ -1,5 +1,5 @@
-import { PRICE_TIERS, DOUBLE_SIDED_SURCHARGE, CURVE_LIMIT } from "../data/products";
-import { tierIndexForSheets } from "./format";
+import { PRICE_TIERS, DOUBLE_SIDED_SURCHARGE, CURVE_LIMIT } from "../data/products.js";
+import { tierIndexForSheets } from "./format.js";
 
 export function curveMultiplier(sheets) {
   return sheets < CURVE_LIMIT ? 1 + 1 / sheets : 1;
