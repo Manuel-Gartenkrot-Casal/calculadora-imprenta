@@ -58,6 +58,16 @@ La pinza (5 mm) y el recargo por modelo extra ($10.000) son los valores por defe
 4. Elegí la función `procesarMails` y tocá **Ejecutar**. Google te pide permisos para Gmail y conexiones externas: aceptalos. Mirá el **Registro de ejecución** y los borradores en Gmail.
 5. Cuando funcione, ejecutá una vez `instalarDisparador`: desde ahí corre solo cada 10 minutos.
 
+## Formulario del sitio web
+
+El formulario de presupuesto de imprentaecologicaweb (Web3Forms) muestra campos de papel, medida, cantidad y diseños cuando eligen **Etiquetas y stickers**, **Tarjetas de presentación** o **Tags y postales**. El mail que llega trae esos datos legibles y además un campo `pedido_cotizador` con el pedido en el formato de la API.
+
+El script reconoce ese campo y cotiza directo, sin pasar por Gemini (más preciso y sin gastar cuota). Los pedidos de otros productos o los mails escritos a mano siguen pasando por Gemini.
+
+El borrador se responde a la dirección de **Reply-To** del mail. Web3Forms la completa con el correo que dejó el cliente, así que la respuesta le llega a él y no a Web3Forms. Si ves borradores dirigidos a `notify@web3forms.com`, revisá en el panel de Web3Forms que el "Reply-To" esté activado.
+
+Para que el formulario liste los papeles desde la calculadora se usa `GET /api/productos`; si no responde, el sitio usa una lista fija. **Si agregás o cambiás papeles en la calculadora, actualizá también la lista `PAPELES` de `index.html` del sitio.**
+
 ## Cómo queda en Gmail
 
 | Etiqueta | Significa |

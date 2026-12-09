@@ -3,7 +3,8 @@
  *
  * Qué hace cada 10 minutos:
  *  1. Busca mails nuevos sin procesar.
- *  2. Gemini lee el mail y lo convierte en un pedido en JSON (producto, papel, medidas, cantidades).
+ *  2. Si el mail viene del formulario del sitio, el pedido ya está en JSON (campo "pedido_cotizador").
+ *     Si no, Gemini lee el mail y lo convierte en un pedido (producto, papel, medidas, cantidades).
  *     Gemini NO calcula precios: solo interpreta el pedido.
  *  3. La API /api/cotizar calcula el precio con la misma lógica que la calculadora.
  *  4. Deja un BORRADOR de respuesta en el hilo. Nunca envía nada solo: lo revisás y lo mandás vos.
@@ -73,7 +74,8 @@ function procesarHilo_(hilo, c, catalogo, yo) {
   const msg = mensajes[mensajes.length - 1];
   if (!msg) return;
 
-  const lectura = leerConGemini_(c, catalogo, msg);
+  // Los pedidos del formulario del sitio ya traen el pedido en JSON: no hace falta la IA.
+  const lectura = pedidoDelFormulario_(msg.getPlainBody()) || leerConGemini_(c, catalogo, msg);
   console.log(`"${msg.getSubject()}" → ${JSON.stringify(lectura)}`);
   if (!lectura.esPedidoDePresupuesto) return;
 
@@ -106,6 +108,36 @@ function procesarHilo_(hilo, c, catalogo, yo) {
   if (cot.avisos && cot.avisos.length) console.log("Avisos: " + cot.avisos.join(" / "));
   msg.createDraftReply(text, { htmlBody: html });
   hilo.addLabel(etiqueta_("borrador"));
+}
+
+/**
+ * Busca el campo "pedido_cotizador" que agrega el formulario del sitio web: un JSON que empieza con {"trabajos".
+ * Devuelve la lectura lista para cotizar, o null si el mail no lo trae (entonces lo lee Gemini).
+ */
+function pedidoDelFormulario_(cuerpo) {
+  const texto = cuerpo.replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+  const inicio = texto.indexOf('{"trabajos"');
+  if (inicio < 0) return null;
+  let nivel = 0;
+  let enTexto = false;
+  for (let i = inicio; i < texto.length; i++) {
+    const ch = texto[i];
+    if (enTexto) {
+      if (ch === "\\") i++;
+      else if (ch === '"') enTexto = false;
+    } else if (ch === '"') enTexto = true;
+    else if (ch === "{") nivel++;
+    else if (ch === "}" && --nivel === 0) {
+      try {
+        const pedido = JSON.parse(texto.slice(inicio, i + 1));
+        const nombre = String(pedido.cliente || "").trim().split(/\s+/)[0] || "";
+        return { esPedidoDePresupuesto: true, faltan: [], nombreCliente: nombre, pedido: { trabajos: pedido.trabajos } };
+      } catch (err) {
+        return null;
+      }
+    }
+  }
+  return null;
 }
 
 function leerConGemini_(c, catalogo, msg) {
