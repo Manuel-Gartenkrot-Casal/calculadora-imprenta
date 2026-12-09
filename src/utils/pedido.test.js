@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { cotizarPedido, leerPedido, catalogo } from "./pedido.js";
+import { cotizarPedido, leerPedido, catalogo, cotizarOrientativo, pedidoCompleto } from "./pedido.js";
 import { computePrice } from "./pricing.js";
 import { impose } from "./layout.js";
 import { PRODUCTS, K_MOD_DEFAULT, DEFAULT_SHEET } from "../data/products.js";
@@ -64,5 +64,45 @@ describe("catalogo", () => {
     const c = catalogo();
     expect(c.productos.map((p) => p.id)).toEqual(Object.keys(PRODUCTS));
     expect(c.productos[0].papeles.length).toBeGreaterThan(0);
+  });
+});
+
+describe("cotizarOrientativo", () => {
+  it("sin medida ni cantidad cotiza medidas típicas × cantidades habituales", () => {
+    const { status, body } = cotizarOrientativo({ trabajos: [{ producto: "stickers" }] });
+    expect(status).toBe(200);
+    const [t] = body.tablas;
+    expect(t.filas).toHaveLength(3);
+    expect(t.filas[0].precios.map((p) => p.cantidadPorDiseno)).toEqual([100, 250, 500, 1000]);
+    expect(t.filas[0].precios.every((p) => p.total > 0)).toBe(true);
+    expect(body.preguntas.join(" ")).toMatch(/medida/);
+    expect(body.preguntas.join(" ")).toMatch(/cantidad/);
+    expect(body.mensajeMail.text).toContain("PRECIOS DE REFERENCIA");
+  });
+
+  it("cada precio coincide con la cotización exacta de esa medida y cantidad", () => {
+    const { body } = cotizarOrientativo({ trabajos: [{ producto: "stickers", papel: "kraft", modelos: [{ ancho: 5, alto: 5 }] }] });
+    const celda = body.tablas[0].filas[0].precios.find((p) => p.cantidadPorDiseno === 500);
+    const exacto = cotizarPedido({ trabajos: [{ producto: "stickers", papel: "kraft", modelos: [{ ancho: 5, alto: 5, cantidad: 500 }] }] });
+    expect(celda.total).toBe(exacto.body.total);
+  });
+
+  it("respeta lo que el cliente ya definió y usa sus preguntas", () => {
+    const { body } = cotizarOrientativo({
+      trabajos: [{ producto: "tags", papel: "cart_natural", modelos: [{ ancho: 9, alto: 5 }, {}] }],
+      preguntas: ["¿Llevan agujero?"],
+    });
+    expect(body.tablas[0].filas[0].medida).toBe("9 x 5 cm / 5 x 9 cm");
+    expect(body.preguntas).toEqual(["¿Llevan agujero?"]);
+  });
+
+  it("falla si el producto no existe", () => {
+    expect(cotizarOrientativo({ trabajos: [{ producto: "lonas" }] }).status).toBe(400);
+  });
+
+  it("pedidoCompleto distingue pedidos cotizables de los incompletos", () => {
+    expect(pedidoCompleto(stickers([{ ancho: 5, alto: 5, cantidad: 100 }]))).toBe(true);
+    expect(pedidoCompleto(stickers([{ ancho: 5, alto: 5 }]))).toBe(false);
+    expect(pedidoCompleto(stickers([{ forma: "circulo", ancho: 5, cantidad: 10 }]))).toBe(true);
   });
 });

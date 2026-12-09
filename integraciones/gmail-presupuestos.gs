@@ -6,12 +6,16 @@
  *  2. Si el mail viene del formulario del sitio, el pedido ya está en JSON (campo "pedido_cotizador").
  *     Si no, Gemini lee el mail y lo convierte en un pedido (producto, papel, medidas, cantidades).
  *     Gemini NO calcula precios: solo interpreta el pedido.
- *  3. La API /api/cotizar calcula el precio con la misma lógica que la calculadora.
+ *  3. Si el pedido está completo, /api/cotizar calcula el presupuesto exacto.
+ *     Si el cliente no sabe bien qué quiere (falta medida o cantidad) pero se sabe el producto,
+ *     /api/orientativo arma precios de referencia con medidas y cantidades típicas, más las preguntas
+ *     para cerrar el pedido. Si ni siquiera está claro el producto, el borrador solo hace las preguntas.
  *  4. Deja un BORRADOR de respuesta en el hilo. Nunca envía nada solo: lo revisás y lo mandás vos.
  *
  * Etiquetas que usa (las crea solo):
  *  - cotizador/borrador  → hay un borrador con el presupuesto listo para revisar.
- *  - cotizador/faltan-datos → hay un borrador pidiéndole al cliente los datos que faltan.
+ *  - cotizador/orientativo → hay un borrador con precios de referencia y preguntas (el cliente no definió todo).
+ *  - cotizador/faltan-datos → hay un borrador solo con preguntas (no se sabe ni qué producto quiere).
  *  - cotizador/revisar   → no se pudo cotizar automáticamente (ver el motivo en el registro de ejecuciones).
  *  - cotizador/procesado → ya se miró este hilo (también los que no eran pedidos de presupuesto).
  *
@@ -79,35 +83,90 @@ function procesarHilo_(hilo, c, catalogo, yo) {
   console.log(`"${msg.getSubject()}" → ${JSON.stringify(lectura)}`);
   if (!lectura.esPedidoDePresupuesto) return;
 
-  if (lectura.faltan && lectura.faltan.length) {
-    msg.createDraftReply(lectura.respuestaSiFaltanDatos || "Hola, para cotizarte necesito: " + lectura.faltan.join(", ") + ".");
-    hilo.addLabel(etiqueta_("faltan-datos"));
-    return;
-  }
+  const pedido = lectura.pedido && Array.isArray(lectura.pedido.trabajos) ? lectura.pedido : { trabajos: [] };
+  const preguntas = lectura.preguntas || [];
+  const conProducto = pedido.trabajos.length > 0 && pedido.trabajos.every((t) => t && t.producto);
 
-  const res = UrlFetchApp.fetch(`${c.url}/api/cotizar`, {
-    method: "post",
-    contentType: "application/json",
-    headers: { "x-api-key": c.apiKey },
-    payload: JSON.stringify(lectura.pedido),
-    muteHttpExceptions: true,
-  });
-  const cot = JSON.parse(res.getContentText());
-  if (!cot.ok) {
+  // 1. Pedido completo: presupuesto exacto.
+  if (conProducto && pedidoCompleto_(pedido)) {
+    const cot = llamarApi_(c, "cotizar", pedido);
+    if (cot.ok) {
+      borrador_(msg, cot.mensajeMail, lectura.nombreCliente);
+      hilo.addLabel(etiqueta_("borrador"));
+      return;
+    }
     console.warn(`No se pudo cotizar: ${(cot.errores || []).join(" / ")}`);
     hilo.addLabel(etiqueta_("revisar"));
     return;
   }
 
-  let { text, html } = cot.mensajeMail;
-  if (lectura.nombreCliente) {
-    const nombre = lectura.nombreCliente.replace(/[<>&]/g, "");
+  // 2. Se sabe el producto pero falta medida, cantidad o papel: precios de referencia + preguntas.
+  if (conProducto) {
+    const ori = llamarApi_(c, "orientativo", { trabajos: pedido.trabajos, preguntas: preguntas });
+    if (ori.ok) {
+      borrador_(msg, ori.mensajeMail, lectura.nombreCliente);
+      hilo.addLabel(etiqueta_("orientativo"));
+      return;
+    }
+    console.warn(`No se pudo armar el orientativo: ${(ori.errores || []).join(" / ")}`);
+  }
+
+  // 3. Pide algo que no cotiza la calculadora (packaging, folletos…): lo ves vos.
+  if (!preguntas.length) {
+    hilo.addLabel(etiqueta_("revisar"));
+    return;
+  }
+
+  // 4. No está claro ni el producto: solo preguntas.
+  borrador_(msg, mailPreguntas_(preguntas), lectura.nombreCliente);
+  hilo.addLabel(etiqueta_("faltan-datos"));
+}
+
+// Mismo criterio que la API: cada diseño tiene medida y cantidad.
+function pedidoCompleto_(pedido) {
+  const ok = (v) => Number(String(v).replace(",", ".")) > 0;
+  return pedido.trabajos.every(
+    (t) => Array.isArray(t.modelos) && t.modelos.length > 0 &&
+      t.modelos.every((m) => m && ok(m.ancho) && (m.forma === "circulo" || ok(m.alto)) && ok(m.cantidad))
+  );
+}
+
+function llamarApi_(c, ruta, cuerpo) {
+  const res = UrlFetchApp.fetch(`${c.url}/api/${ruta}`, {
+    method: "post",
+    contentType: "application/json",
+    headers: { "x-api-key": c.apiKey },
+    payload: JSON.stringify(cuerpo),
+    muteHttpExceptions: true,
+  });
+  return JSON.parse(res.getContentText());
+}
+
+// Deja el borrador en el hilo, con el nombre del cliente en el saludo si lo sabemos.
+function borrador_(msg, mail, nombreCliente) {
+  let text = mail.text;
+  let html = mail.html;
+  if (nombreCliente) {
+    const nombre = nombreCliente.replace(/[<>&]/g, "");
     text = text.replace("Hola, ¿cómo estás?", `Hola ${nombre}, ¿cómo estás?`);
     html = html.replace("Hola, ¿cómo estás?", `Hola ${nombre}, ¿cómo estás?`);
   }
-  if (cot.avisos && cot.avisos.length) console.log("Avisos: " + cot.avisos.join(" / "));
   msg.createDraftReply(text, { htmlBody: html });
-  hilo.addLabel(etiqueta_("borrador"));
+}
+
+function mailPreguntas_(preguntas) {
+  const lista = preguntas.length
+    ? preguntas
+    : ["¿Qué producto necesitás (stickers, etiquetas, tags, tarjetas, postales u otro)?", "¿Qué medida y qué cantidad tenés en mente?"];
+  const intro = "Hola, ¿cómo estás? Gracias por escribirnos. Para pasarte un presupuesto necesito algunos datos:";
+  const cierre = "Si todavía no lo tenés definido, contame para qué lo vas a usar y te recomiendo opciones.";
+  const esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return {
+    text: [intro, "", ...lista.map((q) => `- ${q}`), "", cierre, "", "Saludos."].join("\n"),
+    html: `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5"><p>${esc(intro)}</p><ul>${lista
+      .map((q) => `<li>${esc(q)}</li>`)
+      .join("")}</ul><p>${esc(cierre)}</p><p>Saludos.</p></div>`,
+  };
 }
 
 /**
@@ -131,7 +190,7 @@ function pedidoDelFormulario_(cuerpo) {
       try {
         const pedido = JSON.parse(texto.slice(inicio, i + 1));
         const nombre = String(pedido.cliente || "").trim().split(/\s+/)[0] || "";
-        return { esPedidoDePresupuesto: true, faltan: [], nombreCliente: nombre, pedido: { trabajos: pedido.trabajos } };
+        return { esPedidoDePresupuesto: true, preguntas: [], nombreCliente: nombre, pedido: { trabajos: pedido.trabajos } };
       } catch (err) {
         return null;
       }
@@ -149,24 +208,31 @@ ${catalogo}
 
 Devolvé exactamente este formato:
 {
-  "esPedidoDePresupuesto": boolean,   // true solo si el cliente pide precio/cotización de algo que la imprenta hace
+  "esPedidoDePresupuesto": boolean,   // true si el cliente pide precio/cotización de algo impreso, aunque sea vago
   "nombreCliente": string,            // nombre de pila si aparece en la firma o saludo, si no ""
-  "faltan": [string],                 // datos imprescindibles que no están: medida, cantidad, producto
-  "respuestaSiFaltanDatos": string,   // si faltan datos: un mail breve, cordial, en español rioplatense, pidiéndolos
   "pedido": { "trabajos": [ {
-      "producto": string,             // id del catálogo
-      "papel": string,                // id del catálogo, u omitilo si el cliente no lo dice
+      "producto": string | null,      // id del catálogo; null si no está claro o no es un producto del catálogo
+      "papel": string,                // id del catálogo; omitilo si el cliente no lo dice
       "dobleFaz": boolean,            // solo si pide frente y dorso
-      "modelos": [ { "ancho": number, "alto": number, "cantidad": number, "forma": "rect" | "circulo", "nombre": string } ]
-  } ] }
+      "modelos": [ { "ancho": number | null, "alto": number | null, "cantidad": number | null,
+                     "forma": "rect" | "circulo", "nombre": string } ]
+  } ] },
+  "preguntas": [string]               // lo que falta para el presupuesto exacto, en español rioplatense, cordial
 }
 
 Reglas:
 - Medidas en centímetros (convertí mm a cm). En círculos, "ancho" es el diámetro.
-- Cada diseño distinto es un modelo. "3 diseños de 5x5, 200 de cada uno" son 3 modelos de 200.
+- Cada diseño distinto es un modelo, con su propia medida y cantidad. "3 diseños de 5x5, 200 de cada uno" son 3 modelos.
 - Si dice una cantidad total para varios diseños sin repartir, dividila en partes iguales.
+- Si dice cuántos diseños son pero no las medidas, poné esa cantidad de modelos con ancho y alto null.
 - Productos con distinto papel o producto van en trabajos separados.
-- Nunca inventes medidas ni cantidades: si faltan, ponelas en "faltan".
+- NUNCA inventes medidas ni cantidades: si no las dice, null. Rangos o dudas ("unos 500 o 1000") → null y preguntá.
+- Si el cliente no sabe qué quiere, igual identificá el producto más probable del catálogo si es razonable
+  (ej. "algo para cerrar bolsas" → stickers; "etiquetas para colgar en ropa" → tags).
+- Las preguntas tienen que ayudar a alguien que no sabe: sugerí opciones concretas
+  (ej. "¿Qué medida? Las más pedidas son 5 x 5 y 7 x 7 cm"). Máximo 4 preguntas. Sin saludo ni firma.
+- Si el pedido está completo, "preguntas": [].
+- Si pide algo que no está en el catálogo, producto null y preguntas: [].
 - Si no es un pedido de presupuesto (spam, consultas de pago, envíos, etc.), esPedidoDePresupuesto: false.`;
 
   const mail = `De: ${msg.getFrom()}\nAsunto: ${msg.getSubject()}\n\n${msg.getPlainBody().slice(0, MAX_CARACTERES_MAIL)}`;

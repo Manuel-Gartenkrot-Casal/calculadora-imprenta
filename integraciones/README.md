@@ -20,7 +20,8 @@ Después hacé **Redeploy** para que tome las variables.
 Endpoints:
 
 - `GET /api/productos` — catálogo (productos, papeles, medidas mínimas). Público, sin precios.
-- `POST /api/cotizar` — cotiza. Header `x-api-key: <tu clave>`.
+- `POST /api/cotizar` — presupuesto exacto. Header `x-api-key: <tu clave>`.
+- `POST /api/orientativo` — precios de referencia cuando falta la medida, la cantidad o el papel: cotiza 3 medidas típicas del producto × 100/250/500/1000 unidades y arma el mail con las preguntas para cerrar el pedido. Lo que el cliente sí definió se respeta. Mismo header.
 
 Ejemplo:
 
@@ -60,7 +61,7 @@ La pinza (5 mm) y el recargo por modelo extra ($10.000) son los valores por defe
 
 ## Formulario del sitio web
 
-El formulario de presupuesto de imprentaecologicaweb (Web3Forms) muestra campos de papel, medida, cantidad y diseños cuando eligen **Etiquetas y stickers**, **Tarjetas de presentación** o **Tags y postales**. El mail que llega trae esos datos legibles y además un campo `pedido_cotizador` con el pedido en el formato de la API.
+El formulario de presupuesto de imprentaecologicaweb (Web3Forms) muestra el papel y una fila por diseño (ancho, alto y cantidad de cada uno) cuando eligen **Etiquetas y stickers**, **Tarjetas de presentación** o **Tags y postales**. El mail que llega trae esos datos legibles y además un campo `pedido_cotizador` con el pedido en el formato de la API.
 
 El script reconoce ese campo y cotiza directo, sin pasar por Gemini (más preciso y sin gastar cuota). Los pedidos de otros productos o los mails escritos a mano siguen pasando por Gemini.
 
@@ -68,17 +69,29 @@ El borrador se responde a la dirección de **Reply-To** del mail. Web3Forms la c
 
 Para que el formulario liste los papeles desde la calculadora se usa `GET /api/productos`; si no responde, el sitio usa una lista fija. **Si agregás o cambiás papeles en la calculadora, actualizá también la lista `PAPELES` de `index.html` del sitio.**
 
+## Cuando el cliente no sabe bien qué quiere
+
+El script decide así:
+
+1. **Pedido completo** (producto, medida y cantidad de cada diseño): presupuesto exacto → `cotizador/borrador`.
+2. **Se sabe el producto pero falta algo** ("quiero etiquetas para mis frascos, ¿cuánto salen?"): precios de referencia con medidas y cantidades habituales, más las preguntas que hacen falta, con sugerencias concretas → `cotizador/orientativo`. Así el cliente ya tiene una idea de precio y le es más fácil decidir.
+3. **No se sabe ni el producto** ("necesito algo para mi marca"): un mail solo con preguntas → `cotizador/faltan-datos`.
+4. **Pide algo que la calculadora no cotiza** (packaging, folletos): sin borrador → `cotizador/revisar`.
+
+Gemini nunca inventa medidas ni cantidades: si el cliente no las dice o da un rango ("500 o 1000"), quedan vacías y se cotizan como referencia.
+
 ## Cómo queda en Gmail
 
 | Etiqueta | Significa |
 |---|---|
 | `cotizador/borrador` | Hay un borrador con el presupuesto. Revisalo y envialo. |
-| `cotizador/faltan-datos` | Hay un borrador pidiéndole al cliente medida, cantidad, etc. |
+| `cotizador/orientativo` | Hay un borrador con precios de referencia y preguntas. |
+| `cotizador/faltan-datos` | Hay un borrador solo con preguntas (no se sabe qué producto quiere). |
 | `cotizador/revisar` | No se pudo cotizar solo (algo no entra en el pliego, producto que no está en la calculadora, error). El motivo está en **Ejecuciones** del script. |
 | `cotizador/procesado` | Ya se miró. Los mails que no son pedidos quedan solo con esta. |
 
 ## Límites conocidos
 
-- Si el cliente pide varias cantidades alternativas ("500 o 1000"), se cotiza una sola. Ajustá el borrador a mano.
+- Si el cliente pide varias cantidades alternativas ("500 o 1000"), recibe la tabla de referencia con 100, 250, 500 y 1000.
 - Productos que no están en la calculadora van a `cotizador/revisar`.
 - Mirá siempre el borrador antes de enviarlo: la IA puede interpretar mal un pedido confuso.

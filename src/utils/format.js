@@ -58,9 +58,9 @@ const FIXED_CONDITIONS = [
 ];
 
 const GREETING = "Hola, ¿cómo estás? Te paso el presupuesto detallado de tu pedido.";
-const ABOUT =
+export const ABOUT =
   "Nos caracterizamos por la producción de impresos biodegradables, realizados con tintas vegetales, papeles reciclados certificados y adhesivos al agua.";
-const VALIDITY = "Cotización calculada sobre pliego optimizado. Válida por 48 hs o sujeta a cambios.";
+export const VALIDITY = "Cotización calculada sobre pliego optimizado. Válida por 48 hs o sujeta a cambios.";
 
 // One quote, format-neutral: each item is a print run with its numbered designs, unit value and subtotal.
 function quoteData({ runs, result }) {
