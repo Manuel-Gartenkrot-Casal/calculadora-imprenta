@@ -28,7 +28,9 @@ const FALLOS = ["$CotizadorFallo1", "$CotizadorFallo2"]; // al tercer fallo va a
 const CARPETA_REVISAR = "Cotizador-Revisar";
 const MAX_MAILS_POR_VUELTA = 10;
 const TIMEOUT_MS = 60_000;
-const ALERTA_MS = 12 * 3600_000; // un pedido trabado más que esto hace fallar la vuelta para que GitHub avise
+// Si un pedido trabado está a menos de esto de salir de la ventana DIAS, la vuelta falla para que GitHub avise.
+// (Se mide contra la ventana y no contra la edad del mail: si no, un mail de ayer haría fallar cada vuelta apenas se activa.)
+const MARGEN_ALERTA_MS = 12 * 3600_000;
 
 // Errores con mensaje propio (nunca datos del cliente): son los únicos cuyo texto se imprime.
 class ErrorPropio extends Error {}
@@ -96,11 +98,14 @@ async function leerConGemini(c, catalogo, de, asunto, cuerpo) {
   });
   if (res.status !== 200) {
     const err = await res.text().catch(() => "");
+    // Solo el código de estado de Google (UNAVAILABLE, RESOURCE_EXHAUSTED…): es un valor fijo, nunca trae datos del mail.
+    const estado = (err.match(/"status"\s*:\s*"([A-Z_]{3,40})"/) || [])[1] || "";
+    const cod = `gemini-${res.status}${estado ? ` ${estado}` : ""} (modelo ${c.geminiModel})`;
     // Clave o modelo mal: es configuración. Un 400 por otra causa puede venir del mail: cuenta como fallo de ese mail.
     if (res.status === 401 || res.status === 403 || res.status === 404 || /API_KEY_INVALID|API key not valid/i.test(err))
-      throw new ErrorFatal(`Gemini respondió ${res.status}: revisá GEMINI_API_KEY o GEMINI_MODEL.`);
-    if (res.status === 429 || res.status >= 500) throw new ErrorPasajero(`gemini-${res.status}`);
-    throw new ErrorPropio(`gemini-${res.status}`);
+      throw new ErrorFatal(`${cod}: revisá GEMINI_API_KEY o GEMINI_MODEL.`);
+    if (res.status === 429 || res.status >= 500) throw new ErrorPasajero(cod);
+    throw new ErrorPropio(cod);
   }
   let lectura;
   try {
@@ -245,7 +250,7 @@ async function main() {
             cuenta.reintentar++;
             console.log(`mail ${cuenta.revisados}: ${textoSeguro(err)} (se reintenta en la próxima vuelta)`);
             const fecha = msg.internalDate || parsed?.date;
-            if (fecha && Date.now() - new Date(fecha).getTime() > ALERTA_MS) atrasado = true;
+            if (fecha && Date.now() - new Date(fecha).getTime() > c.dias * 864e5 - MARGEN_ALERTA_MS) atrasado = true;
             break;
           }
           // Falla de este mail: hasta 3 intentos y después a Cotizador-Revisar.
@@ -264,7 +269,7 @@ async function main() {
   }
   console.log(`${c.soloProbar ? "[solo probar] " : ""}Resumen: ${JSON.stringify(cuenta)}`);
   // Termina en error (GitHub avisa por mail) si un pedido lleva horas sin poder procesarse: pasados DIAS se dejaría de mirar.
-  if (atrasado) throw new ErrorFatal("Hay un pedido de hace más de 12 horas que no se pudo procesar porque un servicio no responde.");
+  if (atrasado) throw new ErrorFatal(`Hay un pedido que no se pudo procesar porque un servicio no responde, y en menos de 12 horas sale de los ${c.dias} días que mira el script.`);
 }
 
 main().catch((err) => {

@@ -40,6 +40,8 @@ jobs:
           IMAP_HOST: ${{ vars.IMAP_HOST }}
           IMAP_USER: ${{ vars.IMAP_USER }}
           COTIZADOR_URL: ${{ vars.COTIZADOR_URL }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          DIAS: ${{ vars.DIAS }}
           IMAP_PASSWORD: ${{ secrets.IMAP_PASSWORD }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           COTIZADOR_API_KEY: ${{ secrets.COTIZADOR_API_KEY }}
